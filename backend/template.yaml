@@ -1,0 +1,421 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Transform: AWS::Serverless-2016-10-31
+Description: >
+  cashflow-app backend
+  Cognito + API Gateway + Lambda + DynamoDB
+
+Globals:
+  Function:
+    Runtime: nodejs20.x
+    Timeout: 30
+    MemorySize: 256
+    Environment:
+      Variables:
+        USERS_TABLE:         !Ref UsersTable
+        FIXED_COSTS_TABLE:   !Ref FixedCostsTable
+        CREDIT_CARDS_TABLE:  !Ref CreditCardsTable
+        BALANCE_TABLE:       !Ref BalanceTable
+        CREDIT_USAGE_TABLE:  !Ref CreditUsageTable
+    Layers:
+      - !Ref CommonLayer
+
+# ============================================================
+# Parameters
+# ============================================================
+Parameters:
+  Environment:
+    Type: String
+    Default: dev
+    AllowedValues: [dev, prod]
+  SnsAlertEmail:
+    Type: String
+    Default: your@email.com
+    Description: Email for balance alert notifications
+
+# ============================================================
+# Cognito
+# ============================================================
+Resources:
+
+  CashflowUserPool:
+    Type: AWS::Cognito::UserPool
+    Properties:
+      UserPoolName: !Sub cashflow-user-pool-${Environment}
+      UsernameAttributes:
+        - email
+      AutoVerifiedAttributes:
+        - email
+      PasswordPolicy:
+        MinimumLength: 8
+        RequireUppercase: false
+        RequireLowercase: true
+        RequireNumbers: true
+        RequireSymbols: false
+      Schema:
+        - Name: email
+          AttributeDataType: String
+          Mutable: true
+          Required: true
+      MfaConfiguration: "OFF"
+
+  CashflowUserPoolClient:
+    Type: AWS::Cognito::UserPoolClient
+    Properties:
+      ClientName: !Sub cashflow-app-client-${Environment}
+      UserPoolId: !Ref CashflowUserPool
+      ExplicitAuthFlows:
+        - ALLOW_USER_SRP_AUTH
+        - ALLOW_REFRESH_TOKEN_AUTH
+      GenerateSecret: false
+      PreventUserExistenceErrors: ENABLED
+      AccessTokenValidity: 1       # hours
+      RefreshTokenValidity: 30     # days
+      TokenValidityUnits:
+        AccessToken: hours
+        RefreshToken: days
+
+# ============================================================
+# DynamoDB Tables
+# ============================================================
+
+  UsersTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      TableName: !Sub cashflow-users-${Environment}
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - AttributeName: userId
+          AttributeType: S
+      KeySchema:
+        - AttributeName: userId
+          KeyType: HASH
+      PointInTimeRecoverySpecification:
+        PointInTimeRecoveryEnabled: true
+
+  FixedCostsTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      TableName: !Sub cashflow-fixed-costs-${Environment}
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - AttributeName: userId
+          AttributeType: S
+        - AttributeName: id
+          AttributeType: S
+      KeySchema:
+        - AttributeName: userId
+          KeyType: HASH
+        - AttributeName: id
+          KeyType: RANGE
+      PointInTimeRecoverySpecification:
+        PointInTimeRecoveryEnabled: true
+
+  CreditCardsTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      TableName: !Sub cashflow-credit-cards-${Environment}
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - AttributeName: userId
+          AttributeType: S
+        - AttributeName: id
+          AttributeType: S
+      KeySchema:
+        - AttributeName: userId
+          KeyType: HASH
+        - AttributeName: id
+          KeyType: RANGE
+
+  CreditUsageTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      TableName: !Sub cashflow-credit-usage-${Environment}
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - AttributeName: userId
+          AttributeType: S
+        - AttributeName: id
+          AttributeType: S
+      KeySchema:
+        - AttributeName: userId
+          KeyType: HASH
+        - AttributeName: id
+          KeyType: RANGE
+      TimeToLiveSpecification:
+        AttributeName: ttl
+        Enabled: true
+
+  BalanceTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      TableName: !Sub cashflow-balance-${Environment}
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - AttributeName: userId
+          AttributeType: S
+        - AttributeName: date
+          AttributeType: S
+      KeySchema:
+        - AttributeName: userId
+          KeyType: HASH
+        - AttributeName: date
+          KeyType: RANGE
+
+# ============================================================
+# Common Lambda Layer
+# ============================================================
+
+  CommonLayer:
+    Type: AWS::Serverless::LayerVersion
+    Properties:
+      LayerName: !Sub cashflow-common-${Environment}
+      Description: Shared utilities (auth helper, response builder)
+      ContentUri: backend/layers/common/
+      CompatibleRuntimes:
+        - nodejs20.x
+    Metadata:
+      BuildMethod: nodejs20.x
+
+# ============================================================
+# Lambda Functions
+# ============================================================
+
+  # --- Fixed Costs ---
+  GetFixedCostsFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      FunctionName: !Sub cashflow-get-fixed-costs-${Environment}
+      CodeUri: backend/functions/getFixedCosts/
+      Handler: index.handler
+      Policies:
+        - DynamoDBReadPolicy:
+            TableName: !Ref FixedCostsTable
+      Events:
+        Api:
+          Type: Api
+          Properties:
+            RestApiId: !Ref CashflowApi
+            Path: /fixed-costs
+            Method: GET
+            Auth:
+              Authorizer: CognitoAuthorizer
+
+  CreateFixedCostFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      FunctionName: !Sub cashflow-create-fixed-cost-${Environment}
+      CodeUri: backend/functions/createFixedCost/
+      Handler: index.handler
+      Policies:
+        - DynamoDBWritePolicy:
+            TableName: !Ref FixedCostsTable
+      Events:
+        Api:
+          Type: Api
+          Properties:
+            RestApiId: !Ref CashflowApi
+            Path: /fixed-costs
+            Method: POST
+            Auth:
+              Authorizer: CognitoAuthorizer
+
+  DeleteFixedCostFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      FunctionName: !Sub cashflow-delete-fixed-cost-${Environment}
+      CodeUri: backend/functions/deleteFixedCost/
+      Handler: index.handler
+      Policies:
+        - DynamoDBCrudPolicy:
+            TableName: !Ref FixedCostsTable
+      Events:
+        Api:
+          Type: Api
+          Properties:
+            RestApiId: !Ref CashflowApi
+            Path: /fixed-costs/{id}
+            Method: DELETE
+            Auth:
+              Authorizer: CognitoAuthorizer
+
+  # --- Credit Cards ---
+  GetCreditCardsFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      FunctionName: !Sub cashflow-get-credit-cards-${Environment}
+      CodeUri: backend/functions/getCreditCards/
+      Handler: index.handler
+      Policies:
+        - DynamoDBReadPolicy:
+            TableName: !Ref CreditCardsTable
+      Events:
+        Api:
+          Type: Api
+          Properties:
+            RestApiId: !Ref CashflowApi
+            Path: /credit-cards
+            Method: GET
+            Auth:
+              Authorizer: CognitoAuthorizer
+
+  CreateCreditCardFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      FunctionName: !Sub cashflow-create-credit-card-${Environment}
+      CodeUri: backend/functions/createCreditCard/
+      Handler: index.handler
+      Policies:
+        - DynamoDBWritePolicy:
+            TableName: !Ref CreditCardsTable
+      Events:
+        Api:
+          Type: Api
+          Properties:
+            RestApiId: !Ref CashflowApi
+            Path: /credit-cards
+            Method: POST
+            Auth:
+              Authorizer: CognitoAuthorizer
+
+  # --- Credit Usage ---
+  UpsertCreditUsageFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      FunctionName: !Sub cashflow-upsert-credit-usage-${Environment}
+      CodeUri: backend/functions/upsertCreditUsage/
+      Handler: index.handler
+      Policies:
+        - DynamoDBCrudPolicy:
+            TableName: !Ref CreditUsageTable
+      Events:
+        Api:
+          Type: Api
+          Properties:
+            RestApiId: !Ref CashflowApi
+            Path: /credit-usage
+            Method: POST
+            Auth:
+              Authorizer: CognitoAuthorizer
+
+  # --- Balance ---
+  UpdateBalanceFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      FunctionName: !Sub cashflow-update-balance-${Environment}
+      CodeUri: backend/functions/updateBalance/
+      Handler: index.handler
+      Policies:
+        - DynamoDBCrudPolicy:
+            TableName: !Ref BalanceTable
+        - SNSPublishMessagePolicy:
+            TopicName: !GetAtt BalanceAlertTopic.TopicName
+      Environment:
+        Variables:
+          ALERT_TOPIC_ARN: !Ref BalanceAlertTopic
+          ALERT_THRESHOLD: "50000"
+      Events:
+        Api:
+          Type: Api
+          Properties:
+            RestApiId: !Ref CashflowApi
+            Path: /balance
+            Method: POST
+            Auth:
+              Authorizer: CognitoAuthorizer
+
+  # --- Dashboard ---
+  GetDashboardFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      FunctionName: !Sub cashflow-get-dashboard-${Environment}
+      CodeUri: backend/functions/getDashboard/
+      Handler: index.handler
+      Policies:
+        - DynamoDBReadPolicy:
+            TableName: !Ref FixedCostsTable
+        - DynamoDBReadPolicy:
+            TableName: !Ref CreditCardsTable
+        - DynamoDBReadPolicy:
+            TableName: !Ref CreditUsageTable
+        - DynamoDBReadPolicy:
+            TableName: !Ref BalanceTable
+      Events:
+        Api:
+          Type: Api
+          Properties:
+            RestApiId: !Ref CashflowApi
+            Path: /dashboard
+            Method: GET
+            Auth:
+              Authorizer: CognitoAuthorizer
+
+# ============================================================
+# API Gateway
+# ============================================================
+
+  CashflowApi:
+    Type: AWS::Serverless::Api
+    Properties:
+      Name: !Sub cashflow-api-${Environment}
+      StageName: !Ref Environment
+      Auth:
+        DefaultAuthorizer: CognitoAuthorizer
+        Authorizers:
+          CognitoAuthorizer:
+            UserPoolArn: !GetAtt CashflowUserPool.Arn
+            Identity:
+              Header: Authorization
+      Cors:
+        AllowMethods: "'GET,POST,DELETE,OPTIONS'"
+        AllowHeaders: "'Content-Type,Authorization'"
+        AllowOrigin: "'*'"
+
+# ============================================================
+# SNS for balance alerts
+# ============================================================
+
+  BalanceAlertTopic:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: !Sub cashflow-balance-alert-${Environment}
+      Subscription:
+        - Protocol: email
+          Endpoint: !Ref SnsAlertEmail
+
+# ============================================================
+# EventBridge: monthly reminder trigger
+# ============================================================
+
+  MonthlyReminderRule:
+    Type: AWS::Events::Rule
+    Properties:
+      Description: Trigger monthly balance input reminder on the 1st at 9:00 JST (00:00 UTC)
+      ScheduleExpression: cron(0 0 1 * ? *)
+      State: ENABLED
+      Targets:
+        - Arn: !GetAtt UpdateBalanceFunction.Arn
+          Id: MonthlyReminderTarget
+
+  MonthlyReminderPermission:
+    Type: AWS::Lambda::Permission
+    Properties:
+      FunctionName: !Ref UpdateBalanceFunction
+      Action: lambda:InvokeFunction
+      Principal: events.amazonaws.com
+      SourceArn: !GetAtt MonthlyReminderRule.Arn
+
+# ============================================================
+# Outputs
+# ============================================================
+Outputs:
+  ApiEndpoint:
+    Description: API Gateway endpoint URL
+    Value: !Sub https://${CashflowApi}.execute-api.${AWS::Region}.amazonaws.com/${Environment}
+
+  UserPoolId:
+    Description: Cognito User Pool ID
+    Value: !Ref CashflowUserPool
+
+  UserPoolClientId:
+    Description: Cognito User Pool Client ID
+    Value: !Ref CashflowUserPoolClient

@@ -1,0 +1,19 @@
+{
+  "compilerOptions": {
+    "target": "ES2022",
+    "module": "commonjs",
+    "moduleResolution": "node",
+    "lib": ["ES2022"],
+    "strict": true,
+    "esModuleInterop": true,
+    "skipLibCheck": true,
+    "outDir": "dist",
+    "rootDir": ".",
+    "baseUrl": ".",
+    "paths": {
+      "/opt/nodejs/utils": ["layers/common/nodejs/utils"]
+    }
+  },
+  "include": ["functions/**/*", "layers/**/*"],
+  "exclude": ["node_modules", "dist", ".aws-sam"]
+}

@@ -1,0 +1,29 @@
+{
+  "expo": {
+    "name": "cashflow-app",
+    "slug": "cashflow-app",
+    "version": "1.0.0",
+    "orientation": "portrait",
+    "userInterfaceStyle": "light",
+    "ios": {
+      "supportsTablet": false,
+      "bundleIdentifier": "com.yourname.cashflowapp"
+    },
+    "android": {
+      "package": "com.yourname.cashflowapp"
+    },
+    "plugins": [
+      "expo-router",
+      [
+        "expo-notifications",
+        {
+          "color": "#4CAF50"
+        }
+      ]
+    ],
+    "scheme": "cashflow-app",
+    "experiments": {
+      "typedRoutes": true
+    }
+  }
+}
